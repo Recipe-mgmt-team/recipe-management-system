@@ -8,7 +8,10 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from app import ai_service, config, recipes
+from app import ai_service, config, pantry, recipes, usda
+from contextlib import closing
+from app.demo import seed_demo_if_empty
+from app.food_images import representative_image
 from app.database import get_db, init_db
 from app.nutrition import calculate
 
@@ -19,6 +22,7 @@ STATIC_DIR = os.path.join(config.BASE_DIR, "static")
 @app.on_event("startup")
 def startup() -> None:
     init_db()
+    seed_demo_if_empty()
 
 
 class Ingredient(BaseModel):
@@ -84,6 +88,18 @@ def delete_recipe(recipe_id: int):
     return {"deleted": recipe_id}
 
 
+@app.get("/api/ingredients")
+def ingredient_choices():
+    with closing(get_db()) as conn:
+        saved = [row[0] for row in conn.execute("SELECT DISTINCT name FROM ingredients")]
+    choices = {}
+    for label in [*usda.QUERY_ALIASES, *pantry.ALIASES, *saved]:
+        key = pantry.ingredient_key(label)
+        if key:
+            choices.setdefault(key, set()).add(label)
+    return [{"name": key, "aliases": sorted(labels)} for key, labels in sorted(choices.items())]
+
+
 @app.get("/api/categories")
 def categories():
     return recipes.categories()
@@ -114,6 +130,12 @@ def ai_suggest(data: SuggestIn):
     response = {"matches": recipes.find_by_ingredients(names), "ai_recipe": None, "ai_error": None}
     try:
         recipe = ai_service.suggest_recipe(names, data.notes or "")
+        available = {pantry.ingredient_key(name) for name in names}
+        fit = pantry.compare_ingredients(available, (item["name"] for item in recipe["ingredients"]))
+        if not fit["matched_ingredients"]:
+            raise ai_service.AIError("The suggestion did not use any listed ingredient. Try again.")
+        recipe.update(fit)
+        recipe["representative_image"] = representative_image(item["name"] for item in recipe["ingredients"])
         started = time.time()
         recipe["nutrition"] = calculate(recipe["ingredients"], recipe["servings"])
         print(f"[AI] USDA nutrition for the AI recipe took {time.time() - started:.1f} s", flush=True)

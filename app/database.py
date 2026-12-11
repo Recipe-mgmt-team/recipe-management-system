@@ -3,7 +3,18 @@ import sqlite3
 
 from app.config import DB_PATH
 
-SCHEMA = """
+NUTRITION_SCHEMA = """CREATE TABLE IF NOT EXISTS nutrition (
+    recipe_id     INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE,
+    calories      REAL,
+    protein_g     REAL,
+    carbs_g       REAL,
+    fat_g         REAL,
+    fiber_g       REAL,
+    matched_count INTEGER NOT NULL DEFAULT 0,
+    total_count   INTEGER NOT NULL DEFAULT 0
+)"""
+
+SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS recipes (
     id            INTEGER PRIMARY KEY AUTOINCREMENT,
     title         TEXT NOT NULL,
@@ -39,16 +50,7 @@ CREATE TABLE IF NOT EXISTS ingredients (
 );
 
 -- Values are per serving.
-CREATE TABLE IF NOT EXISTS nutrition (
-    recipe_id     INTEGER PRIMARY KEY REFERENCES recipes(id) ON DELETE CASCADE,
-    calories      REAL NOT NULL DEFAULT 0,
-    protein_g     REAL NOT NULL DEFAULT 0,
-    carbs_g       REAL NOT NULL DEFAULT 0,
-    fat_g         REAL NOT NULL DEFAULT 0,
-    fiber_g       REAL NOT NULL DEFAULT 0,
-    matched_count INTEGER NOT NULL DEFAULT 0,
-    total_count   INTEGER NOT NULL DEFAULT 0
-);
+{NUTRITION_SCHEMA};
 
 -- One row per looked-up ingredient name, so USDA is asked only once per food.
 CREATE TABLE IF NOT EXISTS usda_cache (
@@ -77,10 +79,43 @@ def get_db() -> sqlite3.Connection:
 def init_db() -> None:
     conn = get_db()
     conn.executescript(SCHEMA)
-    # Databases created by the first interim version lack this column.
-    cols = [r[1] for r in conn.execute("PRAGMA table_info(recipes)")]
-    if "servings_estimated" not in cols:
-        conn.execute("ALTER TABLE recipes ADD COLUMN servings_estimated INTEGER NOT NULL DEFAULT 0")
-        conn.execute("UPDATE recipes SET servings_estimated = 1 WHERE source = 'themealdb'")
-    conn.commit()
-    conn.close()
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        cols = [r["name"] for r in conn.execute("PRAGMA table_info(recipes)")]
+        if "servings_estimated" not in cols:
+            conn.execute("ALTER TABLE recipes ADD COLUMN servings_estimated INTEGER NOT NULL DEFAULT 0")
+            conn.execute("UPDATE recipes SET servings_estimated = 1 WHERE source = 'themealdb'")
+        fields = ("calories", "protein_g", "carbs_g", "fat_g", "fiber_g")
+        info = conn.execute("PRAGMA table_info(nutrition)").fetchall()
+        if any(c["name"] == "calories" and c["notnull"] for c in info):
+            conn.execute("ALTER TABLE nutrition RENAME TO nutrition_legacy")
+            conn.execute(NUTRITION_SCHEMA)
+            values = ", ".join(f"CASE WHEN matched_count > 0 THEN {f} END" for f in fields)
+            conn.execute(f"INSERT INTO nutrition SELECT recipe_id, {values}, matched_count, total_count "
+                         "FROM nutrition_legacy")
+            conn.execute("DROP TABLE nutrition_legacy")
+            # Older versions treated an empty amount as one piece. Rebuild just those summaries.
+            affected = conn.execute("SELECT DISTINCT recipe_id FROM ingredients "
+                                    "WHERE trim(COALESCE(amount, '')) = '' AND grams > 0").fetchall()
+            conn.execute("UPDATE ingredients SET grams = 0, gram_method = 'not measured' "
+                         "WHERE trim(COALESCE(amount, '')) = '' AND grams > 0")
+            clear = ", ".join(f"{f} = NULL" for f in fields)
+            conn.execute(f"UPDATE ingredients SET {clear} WHERE fdc_id IS NULL OR grams <= 0")
+            for row in affected:
+                rid = row["recipe_id"]
+                servings = conn.execute("SELECT servings FROM recipes WHERE id=?", (rid,)).fetchone()[0]
+                sums = ", ".join(f"ROUND(SUM({f}) / ?, 1)" for f in fields)
+                totals = conn.execute(f"SELECT {sums}, COUNT(fdc_id), COUNT(*) FROM ingredients "
+                                      "WHERE recipe_id=? AND grams>0", (*([servings] * len(fields)), rid)).fetchone()
+                setters = ", ".join(f"{f}=?" for f in fields)
+                conn.execute(f"UPDATE nutrition SET {setters}, matched_count=?, total_count=? WHERE recipe_id=?",
+                             (*totals, rid))
+            conn.execute("""
+                UPDATE recipes SET category = 'Uncategorized' WHERE id IN (
+                    SELECT recipe_id FROM nutrition n WHERE n.matched_count = 0
+                    OR n.matched_count != (SELECT COUNT(*) FROM ingredients WHERE recipe_id=n.recipe_id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()

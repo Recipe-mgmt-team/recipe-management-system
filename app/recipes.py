@@ -1,20 +1,32 @@
 """Recipe create / read / search / delete. Kept free of web-framework code."""
+import json
+from collections import defaultdict
+from contextlib import closing
+
+from app import pantry
+from app.food_images import representative_image
 from app.database import get_db
-from app.nutrition import FIELDS, calculate
+from app.nutrition import FIELDS, calculate, coverage_status
 
 SUMMARY_SQL = """
 SELECT r.id, r.title, r.description, r.prep_time_min, r.servings, r.servings_estimated, r.category, r.meal_type,
        r.cuisine, r.image_url, r.source, r.created_at,
-       n.calories, n.protein_g, n.carbs_g, n.fat_g, n.fiber_g, n.matched_count, n.total_count
+       n.calories, n.protein_g, n.carbs_g, n.fat_g, n.fiber_g, n.matched_count, n.total_count,
+       (SELECT COUNT(*) FROM ingredients i WHERE i.recipe_id=r.id) AS ingredient_count,
+       (SELECT json_group_array(i.name) FROM ingredients i WHERE i.recipe_id=r.id) AS ingredient_names
 FROM recipes r LEFT JOIN nutrition n ON n.recipe_id = r.id
 """
 
 
 def _summary(row) -> dict:
     d = dict(row)
+    d["representative_image"] = representative_image(json.loads(d.pop("ingredient_names")))
     d["nutrition"] = {f: d.pop(f) for f in FIELDS}
     d["nutrition"]["matched_count"] = d.pop("matched_count")
     d["nutrition"]["total_count"] = d.pop("total_count")
+    n = d["nutrition"]
+    n["ingredient_count"] = d.pop("ingredient_count")
+    n["status"] = coverage_status(n["matched_count"], n["ingredient_count"])
     return d
 
 
@@ -41,7 +53,11 @@ def _write_nutrition(conn, recipe_id: int, result: dict) -> None:
 def create_recipe(data: dict, source: str = "user", source_ref: str = None) -> dict:
     servings = data.get("servings")   # None = unknown, estimated from the ingredients
     result = calculate(data.get("ingredients", []), servings)
-    conn = get_db()
+    with closing(get_db()) as conn, conn:
+        return insert_recipe(conn, data, result, source, source_ref)
+
+
+def insert_recipe(conn, data, result, source, source_ref):
     cur = conn.execute(
         "INSERT INTO recipes (title, description, instructions, prep_time_min, servings, meal_type,"
         " cuisine, image_url, source, source_ref) VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -51,8 +67,6 @@ def create_recipe(data: dict, source: str = "user", source_ref: str = None) -> d
     )
     recipe_id = cur.lastrowid
     _write_nutrition(conn, recipe_id, result)
-    conn.commit()
-    conn.close()
     return {"id": recipe_id, "category": result["category"], "servings": result["servings"],
             "warnings": result["warnings"]}
 
@@ -67,10 +81,11 @@ def recalculate(recipe_id: int):
         "SELECT name, amount FROM ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,))]
     conn.close()
     result = calculate(ings, None if recipe["servings_estimated"] else recipe["servings"])
-    conn = get_db()
-    _write_nutrition(conn, recipe_id, result)
-    conn.commit()
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM recipes WHERE id = ?", (recipe_id,)).fetchone():
+            return None
+        _write_nutrition(conn, recipe_id, result)
     return {"id": recipe_id, "category": result["category"], "servings": result["servings"],
             "warnings": result["warnings"]}
 
@@ -94,15 +109,16 @@ def get_recipe(recipe_id: int):
 def list_recipes(search: str = None, category: str = None, limit: int = 60, offset: int = 0) -> dict:
     where, params = [], []
     if search:
-        for word in search.split():
-            where.append("(r.title LIKE ? OR r.cuisine LIKE ? OR r.meal_type LIKE ? OR r.id IN "
-                         "(SELECT recipe_id FROM ingredients WHERE name LIKE ?))")
-            params += [f"%{word}%"] * 4
+        for word in pantry.words(search):
+            where.append("(word_match(r.title, ?) OR word_match(r.cuisine, ?) OR word_match(r.meal_type, ?) "
+                         "OR r.id IN (SELECT recipe_id FROM ingredients WHERE word_match(name, ?)))")
+            params.extend([word] * 4)
     if category:
         where.append("r.category = ?")
         params.append(category)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
     conn = get_db()
+    conn.create_function("word_match", 2, pantry.text_contains)
     total = conn.execute("SELECT COUNT(*) FROM recipes r" + clause, params).fetchone()[0]
     rows = conn.execute(SUMMARY_SQL + clause + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
                         params + [limit, offset]).fetchall()
@@ -127,24 +143,24 @@ def categories() -> list:
 
 
 def find_by_ingredients(names: list, limit: int = 6) -> list:
-    """Stored recipes ranked by how many of the given ingredients they use."""
-    names = [n.strip().lower() for n in names if n.strip()]
-    if not names:
+    """Prefer recipes needing the fewest extra ingredients, then the most matches."""
+    available = {pantry.ingredient_key(name) for name in names} - {""}
+    if not available:
         return []
-    score_sql = " + ".join(["MAX(CASE WHEN lower(i.name) LIKE ? THEN 1 ELSE 0 END)"] * len(names))
-    conn = get_db()
-    rows = conn.execute(
-        f"SELECT i.recipe_id, ({score_sql}) AS hits FROM ingredients i GROUP BY i.recipe_id"
-        " HAVING hits > 0 ORDER BY hits DESC, i.recipe_id DESC LIMIT ?",
-        [f"%{n}%" for n in names] + [limit],
-    ).fetchall()
-    conn.close()
-    out = []
-    for r in rows:
-        rec = get_recipe(r["recipe_id"])
-        if rec:
-            rec.pop("instructions", None)
-            rec.pop("ingredients", None)
-            rec["matched_ingredients"] = r["hits"]
-            out.append(rec)
-    return out
+    with closing(get_db()) as conn:
+        required = defaultdict(list)
+        for row in conn.execute("SELECT recipe_id, name FROM ingredients ORDER BY recipe_id, position"):
+            required[row["recipe_id"]].append(row["name"])
+        ranked = []
+        for recipe_id, ingredients in required.items():
+            fit = pantry.compare_ingredients(available, ingredients)
+            if fit["matched_ingredients"]:
+                ranked.append((recipe_id, fit))
+        ranked.sort(key=lambda item: (len(item[1]["missing_ingredients"]),
+                                      -item[1]["matched_ingredients"], -item[0]))
+        results = []
+        for recipe_id, fit in ranked[:limit]:
+            row = conn.execute(SUMMARY_SQL + " WHERE r.id = ?", (recipe_id,)).fetchone()
+            if row:
+                results.append({**_summary(row), **fit})
+        return results

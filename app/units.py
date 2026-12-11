@@ -139,6 +139,8 @@ def _measure_grams(unit: str, measures: list) -> Optional[float]:
 def to_grams(amount: str, ingredient_name: str, measures: Optional[list] = None):
     """Return (grams, method) where method explains how the number was found."""
     text = (amount or "").lower()
+    if not text.strip():
+        return 0.0, "not measured"
     if any(p in text for p in NOT_MEASURED) and not re.search(r"\d", text):
         return 0.0, "not measured"
     qty, unit = parse_amount(amount)

@@ -21,8 +21,9 @@ PROMPT = """You are a home cook helping someone use what is in their kitchen.
 Available ingredients: {ingredients}
 Extra wishes from the user: {notes}
 
-Write ONE practical recipe in English that uses mainly these ingredients.
-You may add common pantry items (salt, pepper, oil, water, basic spices).
+Write ONE practical recipe in English using only these ingredients where possible.
+Do not assume the user owns pantry staples. Minimize additional ingredients.
+Use the supplied ingredient names where possible; translate non-English names into English.
 
 Rules for the ingredient list:
 - "name" is a plain, generic food name (e.g. "onion", "chicken breast", "olive oil"), no brands.
@@ -65,6 +66,9 @@ def _validate(recipe: dict) -> dict:
             ings.append({"name": str(item["name"]).strip(), "amount": str(item.get("amount", "")).strip()})
         elif isinstance(item, str):
             ings.append({"name": item.strip(), "amount": ""})
+    ings = [item for item in ings if item["name"]]
+    if not ings:
+        raise AIError("The AI answer contained no usable ingredients.")
     steps = recipe["instructions"]
     if isinstance(steps, list):
         steps = "\n".join(f"{i}. {s}" for i, s in enumerate(steps, 1))

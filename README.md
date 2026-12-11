@@ -39,6 +39,17 @@ matches and search again after the matching rules change (or double-click `yenid
 TheMealDB does not give serving counts, so for imported recipes the number of servings is
 estimated from the total ingredient weight (about 450 g per serving, 2 to 10 servings).
 
+## Presentation walkthrough
+
+Start the server with `py -3.12 main.py` on Windows. An empty collection receives three example recipes on its first startup. The examples use metric amounts and published USDA SR Legacy values for egg (171287), tomato (170457) and onion (170000). Seeding works offline and does not repopulate recipes you later delete.
+
+1. In **Ask AI**, enter `egg, tomato`. **Tomato scrambled eggs** needs no extras. The onion omelette lists onion as missing.
+2. With a valid Gemini key, request a suggestion. The server checks the returned ingredient names against your list. Unlisted ingredients, including pantry staples, appear under **Missing**.
+3. Inspect nutrition. **Partial** values include only measured, matched ingredients. A recipe gets a dietary category only when all ingredients are accounted for. With no matches, nutrition is unavailable.
+4. Select **Save to recipes**, then find the saved title in the collection. Open it to see its source, category and per-serving values.
+
+Run `py -3.12 -m unittest discover -s tests -v` for the offline checks, including the API suggestion, save, list and detail flow. These tests substitute service responses and use temporary databases.
+
 ## Project structure
 
 ```

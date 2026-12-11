@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Recipe Management System</title>
+  <title>What Can I Cook</title>
   <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
   <header class="topbar">
     <a class="brand" href="#recipes">
-      <span class="brand-name">Recipe Management System</span>
+      <span class="brand-name">What Can I Cook</span>
     </a>
     <nav class="nav" aria-label="Main">
       <a href="#recipes" data-nav="recipes">Recipes</a>
@@ -52,8 +52,10 @@
         <fieldset>
           <legend>Ingredients</legend>
           <p class="hint">Use grams or millilitres where you can (e.g. 200 g), or a count (2).</p>
+          <label>Find an ingredient <input id="addIngredient" autocomplete="off" placeholder="Type an ingredient"></label>
+          <div id="addChoices" class="ingredient-choices"></div>
           <div id="ingredientRows"></div>
-          <button type="button" id="addIngredientBtn" class="btn btn-quiet">Add ingredient</button>
+          
         </fieldset>
 
         <label>Instructions <textarea name="instructions" rows="7" required placeholder="One step per line"></textarea></label>
@@ -72,7 +74,9 @@
       <h1>What can I cook?</h1>
       <p class="muted">List what you have. We show matching recipes from the collection and ask Gemini for a new idea. Its nutrition is calculated from USDA data, not by the AI.</p>
       <form id="aiForm">
-        <label>Ingredients you have <input id="aiIngredients" placeholder="e.g. chicken, rice, onion, yogurt" required></label>
+        <label>Ingredients you have <input id="aiIngredients" autocomplete="off" placeholder="Type an ingredient"></label>
+        <div id="aiChoices" class="ingredient-choices"></div>
+        <div id="aiSelected" class="ingredient-chips" aria-live="polite"></div>
         <label>Anything else? (optional) <input id="aiNotes" placeholder="e.g. quick, no oven, vegetarian"></label>
         <div class="actions"><button type="submit" class="btn btn-primary" id="aiBtn">Suggest recipes</button></div>
       </form>
