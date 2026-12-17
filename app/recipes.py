@@ -17,6 +17,14 @@ SELECT r.id, r.title, r.description, r.prep_time_min, r.servings, r.servings_est
 FROM recipes r LEFT JOIN nutrition n ON n.recipe_id = r.id
 """
 
+SORT_CLAUSES = {
+    "newest": "r.id DESC",
+    "calories_asc": "CASE WHEN n.calories IS NULL THEN 1 ELSE 0 END, n.calories ASC, r.id DESC",
+    "calories_desc": "CASE WHEN n.calories IS NULL THEN 1 ELSE 0 END, n.calories DESC, r.id DESC",
+    "protein_desc": "CASE WHEN n.protein_g IS NULL THEN 1 ELSE 0 END, n.protein_g DESC, r.id DESC",
+    "prep_time_asc": "CASE WHEN r.prep_time_min IS NULL THEN 1 ELSE 0 END, r.prep_time_min ASC, r.id DESC",
+}
+
 
 def _summary(row) -> dict:
     d = dict(row)
@@ -71,6 +79,36 @@ def insert_recipe(conn, data, result, source, source_ref):
             "warnings": result["warnings"]}
 
 
+def update_recipe(recipe_id: int, data: dict):
+    with closing(get_db()) as conn:
+        exists = conn.execute("SELECT 1 FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+    if not exists:
+        return None
+    result = calculate(data.get("ingredients", []), data.get("servings"))
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM recipes WHERE id = ?", (recipe_id,)).fetchone():
+            return None
+        conn.execute(
+            "UPDATE recipes SET title = ?, description = ?, instructions = ?, prep_time_min = ?,"
+            " servings = ?, meal_type = ?, cuisine = ?, image_url = ? WHERE id = ?",
+            (
+                data["title"].strip(),
+                (data.get("description") or "").strip(),
+                data["instructions"].strip(),
+                data.get("prep_time_min"),
+                result["servings"],
+                data.get("meal_type") or "",
+                data.get("cuisine") or "",
+                data.get("image_url") or None,
+                recipe_id,
+            ),
+        )
+        _write_nutrition(conn, recipe_id, result)
+    return {"id": recipe_id, "category": result["category"], "servings": result["servings"],
+            "warnings": result["warnings"]}
+
+
 def recalculate(recipe_id: int):
     with closing(get_db()) as conn, conn:
         conn.execute("BEGIN")
@@ -104,7 +142,15 @@ def get_recipe(recipe_id: int):
     return recipe
 
 
-def list_recipes(search: str = None, category: str = None, limit: int = 60, offset: int = 0) -> dict:
+def list_recipes(
+    search: str = None,
+    category: str = None,
+    limit: int = 60,
+    offset: int = 0,
+    max_calories: float = None,
+    min_protein: float = None,
+    sort_by: str = None,
+) -> dict:
     where, params = [], []
     if search:
         for word in pantry.words(search):
@@ -114,13 +160,25 @@ def list_recipes(search: str = None, category: str = None, limit: int = 60, offs
     if category:
         where.append("r.category = ?")
         params.append(category)
+    if max_calories is not None:
+        where.append("n.calories IS NOT NULL AND n.calories <= ?")
+        params.append(max_calories)
+    if min_protein is not None:
+        where.append("n.protein_g IS NOT NULL AND n.protein_g >= ?")
+        params.append(min_protein)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
+    order_by = SORT_CLAUSES.get(sort_by or "newest", SORT_CLAUSES["newest"])
     with closing(get_db()) as conn, conn:
         conn.execute("BEGIN")
         conn.create_function("word_match", 2, pantry.text_contains)
-        total = conn.execute("SELECT COUNT(*) FROM recipes r" + clause, params).fetchone()[0]
-        rows = conn.execute(SUMMARY_SQL + clause + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
-                            params + [limit, offset]).fetchall()
+        total = conn.execute(
+            "SELECT COUNT(*) FROM recipes r LEFT JOIN nutrition n ON n.recipe_id = r.id" + clause,
+            params,
+        ).fetchone()[0]
+        rows = conn.execute(
+            SUMMARY_SQL + clause + f" ORDER BY {order_by} LIMIT ? OFFSET ?",
+            params + [limit, offset],
+        ).fetchall()
     return {"total": total, "items": [_summary(r) for r in rows]}
 
 

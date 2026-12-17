@@ -1,0 +1,17 @@
+services:
+  nutrichef:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      - DB_PATH=/data/recipes.db
+      - HOST=0.0.0.0
+      - PORT=8000
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - recipe_data:/data
+
+volumes:
+  recipe_data:

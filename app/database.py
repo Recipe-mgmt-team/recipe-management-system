@@ -1,4 +1,5 @@
 """SQLite storage: recipes, their ingredients, per-serving nutrition and a USDA cache."""
+import os
 import sqlite3
 
 from app.config import DB_PATH
@@ -63,8 +64,18 @@ CREATE TABLE IF NOT EXISTS usda_cache (
     fetched_at    TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
+CREATE TABLE IF NOT EXISTS meal_plan (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    day        TEXT NOT NULL,
+    meal_slot  TEXT NOT NULL,
+    recipe_id  INTEGER NOT NULL REFERENCES recipes(id) ON DELETE CASCADE,
+    servings   INTEGER NOT NULL DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
 CREATE INDEX IF NOT EXISTS idx_ingredients_recipe ON ingredients(recipe_id);
 CREATE INDEX IF NOT EXISTS idx_ingredients_name ON ingredients(name);
+CREATE INDEX IF NOT EXISTS idx_meal_plan_day ON meal_plan(day, meal_slot);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_recipes_source ON recipes(source, source_ref);
 """
 
@@ -77,6 +88,9 @@ def get_db() -> sqlite3.Connection:
 
 
 def init_db() -> None:
+    parent = os.path.dirname(DB_PATH)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
     conn = get_db()
     try:
         conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
