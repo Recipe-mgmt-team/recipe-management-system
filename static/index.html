@@ -54,7 +54,6 @@
     <!-- Add recipe -->
     <section id="view-add" class="view hidden narrow">
       <h1 id="addTitle">Add a recipe</h1>
-      <p class="muted">Calories and nutrients are calculated from USDA FoodData Central when you save.</p>
       <form id="addForm" novalidate>
         <label>Title <input name="title" required minlength="2" maxlength="150"></label>
         <label>Short description <input name="description" maxlength="300"></label>
@@ -89,7 +88,6 @@
     <!-- AI suggestion -->
     <section id="view-ai" class="view hidden narrow">
       <h1>What can I cook?</h1>
-      <p class="muted">List what you have. We show matching recipes from the collection and ask Gemini for a new idea. Its nutrition is calculated from USDA data, not by the AI.</p>
       <form id="aiForm">
         <label>Ingredients you have <input id="aiIngredients" autocomplete="off" placeholder="Type an ingredient"></label>
         <div id="aiChoices" class="ingredient-choices"></div>
@@ -103,14 +101,12 @@
 
     <section id="view-favorites" class="view hidden">
       <h1>Favorites</h1>
-      <p class="muted">Favorites are saved in this browser.</p>
       <p id="favInfo" class="muted" role="status"></p>
       <div id="favoriteGrid" class="grid"></div>
     </section>
 
     <section id="view-plan" class="view hidden">
       <h1>Weekly meal plan</h1>
-      <p class="muted">Add recipes from their detail page. Totals use the nutrition per serving of each recipe.</p>
       <div id="planWeek"></div>
       <div class="actions"><button type="button" id="clearPlanBtn" class="btn btn-danger hidden">Clear the whole plan</button></div>
 

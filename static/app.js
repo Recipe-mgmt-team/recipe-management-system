@@ -621,7 +621,7 @@ $("#aiForm").addEventListener("submit", async (e) => {
 
   // 2) Gemini: can be slow, show a running timer and give up after 3 minutes
   const started = Date.now();
-  const tick = () => { $("#aiStatus").textContent = `Asking Gemini... ${Math.round((Date.now() - started) / 1000)} s`; };
+  const tick = () => { $("#aiStatus").textContent = `Thinking... ${Math.round((Date.now() - started) / 1000)} s`; };
   tick();
   const timer = setInterval(tick, 1000);
   const controller = new AbortController();
