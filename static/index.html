@@ -15,6 +15,7 @@
       <a href="#recipes" data-nav="recipes">Recipes</a>
       <a href="#add" data-nav="add">Add recipe</a>
       <a href="#ai" data-nav="ai">Ask AI</a>
+      <a href="#plan" data-nav="plan">Meal plan</a>
     </nav>
   </header>
 
@@ -27,6 +28,20 @@
         <label class="sr-only" for="categorySelect">Category</label>
         <select id="categorySelect"><option value="">All categories</option></select>
       </div>
+      <div class="filters">
+        <label>Max kcal per serving <input id="maxCalories" type="number" min="0" step="50" placeholder="Any"></label>
+        <label>Min protein (g) <input id="minProtein" type="number" min="0" step="5" placeholder="Any"></label>
+        <label>Sort by
+          <select id="sortSelect">
+            <option value="newest">Newest first</option>
+            <option value="calories_asc">Calories: low to high</option>
+            <option value="calories_desc">Calories: high to low</option>
+            <option value="protein_desc">Most protein</option>
+            <option value="prep_time_asc">Quickest first</option>
+          </select>
+        </label>
+        <button type="button" id="clearFiltersBtn" class="btn btn-quiet hidden">Clear filters</button>
+      </div>
       <p id="listInfo" class="muted"></p>
       <div id="recipeGrid" class="grid"></div>
       <button id="loadMoreBtn" class="btn btn-quiet hidden">Show more recipes</button>
@@ -37,7 +52,7 @@
 
     <!-- Add recipe -->
     <section id="view-add" class="view hidden narrow">
-      <h1>Add a recipe</h1>
+      <h1 id="addTitle">Add a recipe</h1>
       <p class="muted">Calories and nutrients are calculated from USDA FoodData Central when you save.</p>
       <form id="addForm" novalidate>
         <label>Title <input name="title" required minlength="2" maxlength="150"></label>
@@ -64,7 +79,8 @@
         <p id="addError" class="error hidden" role="alert"></p>
         <div class="actions">
           <button type="button" id="previewBtn" class="btn btn-quiet">Check nutrition</button>
-          <button type="submit" class="btn btn-primary">Save recipe</button>
+          <button type="submit" class="btn btn-primary" id="saveBtn">Save recipe</button>
+          <a id="cancelEdit" class="btn btn-quiet hidden" href="#recipes">Cancel</a>
         </div>
       </form>
     </section>
@@ -82,6 +98,25 @@
       </form>
       <p id="aiStatus" class="muted" role="status"></p>
       <div id="aiResult"></div>
+    </section>
+
+    <section id="view-plan" class="view hidden">
+      <h1>Weekly meal plan</h1>
+      <p class="muted">Add recipes from their detail page. Totals use the nutrition per serving of each recipe.</p>
+      <div id="planWeek"></div>
+      <div class="actions"><button type="button" id="clearPlanBtn" class="btn btn-danger hidden">Clear the whole plan</button></div>
+
+      <h2>Shopping list</h2>
+      <div class="panel">
+        <label>Already at home (optional) <input id="haveIngredients" autocomplete="off" placeholder="Type an ingredient"></label>
+        <div id="haveChoices" class="ingredient-choices"></div>
+        <div id="haveSelected" class="ingredient-chips" aria-live="polite"></div>
+        <div class="actions">
+          <button type="button" id="shoppingBtn" class="btn btn-primary">Make shopping list</button>
+          <a id="shoppingTxt" class="btn btn-quiet" href="/api/meal-plan/shopping-list?format=txt" download>Download as .txt</a>
+        </div>
+        <div id="shoppingResult"></div>
+      </div>
     </section>
   </main>
 

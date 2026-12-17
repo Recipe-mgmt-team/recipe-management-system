@@ -1,7 +1,10 @@
 // Recipe Management System - frontend (plain JavaScript, no framework)
 
 const PAGE_SIZE = 24;
-const state = { offset: 0, total: 0, search: "", category: "" };
+const state = { offset: 0, total: 0, search: "", category: "", maxCalories: "", minProtein: "", sort: "newest" };
+let editingId = null;
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const SLOTS = ["Breakfast", "Lunch", "Dinner", "Snack"];
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -36,9 +39,17 @@ function route() {
     a.classList.toggle("active", hash === a.dataset.nav));
 
   const match = hash.match(/^recipe-(\d+)$/);
+  const editMatch = hash.match(/^edit-(\d+)$/);
+  if (!editMatch && editingId !== null) resetAddForm();
   if (match) {
     $("#view-detail").classList.remove("hidden");
     showDetail(Number(match[1]));
+  } else if (editMatch) {
+    $("#view-add").classList.remove("hidden");
+    startEdit(Number(editMatch[1]));
+  } else if (hash === "plan") {
+    $("#view-plan").classList.remove("hidden");
+    loadPlan();
   } else if (hash === "add" || hash === "ai") {
     $(`#view-${hash}`).classList.remove("hidden");
   } else {
@@ -92,6 +103,10 @@ async function loadRecipes(append = false) {
   const params = new URLSearchParams({ limit: PAGE_SIZE, offset: state.offset });
   if (state.search) params.set("search", state.search);
   if (state.category) params.set("category", state.category);
+  if (state.maxCalories !== "") params.set("max_calories", state.maxCalories);
+  if (state.minProtein !== "") params.set("min_protein", state.minProtein);
+  if (state.sort !== "newest") params.set("sort_by", state.sort);
+  $("#clearFiltersBtn").classList.toggle("hidden", !hasFilters());
   try {
     const data = await api(`/api/recipes?${params}`);
     state.total = data.total;
@@ -100,7 +115,7 @@ async function loadRecipes(append = false) {
     state.offset += data.items.length;
     $("#loadMoreBtn").classList.toggle("hidden", state.offset >= state.total);
     if (data.total === 0) {
-      $("#listInfo").innerHTML = state.search || state.category
+      $("#listInfo").innerHTML = state.search || hasFilters()
         ? "No recipes match this search."
         : 'No recipes yet. Run <code>python import_recipes.py</code> or <a href="#add">add one</a>.';
     } else {
@@ -127,6 +142,31 @@ $("#searchInput").addEventListener("input", (e) => {
 });
 $("#categorySelect").addEventListener("change", (e) => { state.category = e.target.value; loadRecipes(); });
 $("#loadMoreBtn").addEventListener("click", () => loadRecipes(true));
+
+function hasFilters() {
+  return Boolean(state.category || state.maxCalories !== "" || state.minProtein !== "" || state.sort !== "newest");
+}
+
+let filterTimer;
+for (const [id, key] of [["#maxCalories", "maxCalories"], ["#minProtein", "minProtein"]]) {
+  $(id).addEventListener("input", (e) => {
+    clearTimeout(filterTimer);
+    filterTimer = setTimeout(() => {
+      const value = e.target.value.trim();
+      state[key] = value === "" || Number(value) < 0 ? "" : value;
+      loadRecipes();
+    }, 400);
+  });
+}
+$("#sortSelect").addEventListener("change", (e) => { state.sort = e.target.value; loadRecipes(); });
+$("#clearFiltersBtn").addEventListener("click", () => {
+  Object.assign(state, { category: "", maxCalories: "", minProtein: "", sort: "newest" });
+  $("#categorySelect").value = "";
+  $("#maxCalories").value = "";
+  $("#minProtein").value = "";
+  $("#sortSelect").value = "newest";
+  loadRecipes();
+});
 
 // ---------- shared pieces ----------
 
@@ -183,10 +223,21 @@ async function showDetail(id) {
           <span class="tag" data-cat="${esc(r.category)}">${esc(r.category)}</span>
           ${nutritionHtml(r.nutrition, r.servings, r.servings_estimated)}
           <div class="actions">
+            <a class="btn btn-quiet" href="#edit-${r.id}">Edit recipe</a>
             <button class="btn btn-quiet" id="recalcBtn">Recalculate nutrition</button>
             <button class="btn btn-danger" id="deleteBtn">Delete recipe</button>
           </div>
           <p id="detailMsg" class="muted" role="status"></p>
+          <form id="planForm" class="plan-form">
+            <h3>Add to meal plan</h3>
+            <div class="row">
+              <label>Day <select name="day">${DAYS.map((d) => `<option>${d}</option>`).join("")}</select></label>
+              <label>Meal <select name="meal_slot">${SLOTS.map((s) => `<option>${s}</option>`).join("")}</select></label>
+              <label>Servings <input name="servings" type="number" min="1" max="20" value="1" required></label>
+            </div>
+            <div class="actions"><button type="submit" class="btn btn-primary">Add to plan</button></div>
+            <p id="planMsg" class="muted" role="status"></p>
+          </form>
         </div>
       </div>
       <h2>Ingredients</h2>
@@ -201,6 +252,16 @@ async function showDetail(id) {
         await showDetail(id);
         if (res.warnings.length) $("#detailMsg").textContent = res.warnings.join(" ");
       } catch (e) { $("#detailMsg").textContent = e.message; }
+    };
+    $("#planForm").onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(e.target);
+      try {
+        const entry = await api("/api/meal-plan", { method: "POST", body: JSON.stringify({
+          day: f.get("day"), meal_slot: f.get("meal_slot"), recipe_id: id, servings: Number(f.get("servings")) || 1,
+        }) });
+        $("#planMsg").innerHTML = `Added to ${esc(entry.day)} ${esc(entry.meal_slot.toLowerCase())}. <a href="#plan">Open the meal plan</a>`;
+      } catch (err) { $("#planMsg").textContent = err.message; }
     };
     $("#deleteBtn").onclick = async () => {
       if (!confirm(`Delete "${r.title}"? This cannot be undone.`)) return;
@@ -219,7 +280,7 @@ let catalog = [];
 async function loadIngredients() {
   try {
     catalog = await api("/api/ingredients");
-    document.querySelectorAll("#aiIngredients, #addIngredient").forEach(input => {
+    document.querySelectorAll("#aiIngredients, #addIngredient, #haveIngredients").forEach(input => {
       if (input === document.activeElement) input.dispatchEvent(new Event("input"));
     });
   } catch { /* Custom ingredients can still be added. */ }
@@ -308,7 +369,7 @@ function selectedNames(container) {
   return [...container.children].map(row => row.dataset.name);
 }
 
-function addSelected(container, name, withAmount) {
+function addSelected(container, name, withAmount, input) {
   const row = document.createElement("div");
   row.className = withAmount ? "ing-row" : "ingredient-chip";
   row.dataset.name = name;
@@ -328,7 +389,7 @@ function addSelected(container, name, withAmount) {
   remove.setAttribute("aria-label", "Remove " + name);
   remove.onclick = () => {
     row.remove();
-    $(withAmount ? "#addIngredient" : "#aiIngredients").focus();
+    input?.focus();
   };
   row.append(remove);
   container.append(row);
@@ -358,6 +419,39 @@ function showAddError(msg) {
   $("#addError").classList.toggle("hidden", !msg);
 }
 
+function setEditMode(on) {
+  $("#addTitle").textContent = on ? "Edit recipe" : "Add a recipe";
+  $("#saveBtn").textContent = on ? "Save changes" : "Save recipe";
+  $("#cancelEdit").classList.toggle("hidden", !on);
+  $("#cancelEdit").href = on ? `#recipe-${editingId}` : "#recipes";
+}
+
+function resetAddForm() {
+  editingId = null;
+  $("#addForm").reset();
+  $("#ingredientRows").innerHTML = "";
+  $("#previewBox").classList.add("hidden");
+  showAddError("");
+  setEditMode(false);
+}
+
+async function startEdit(id) {
+  resetAddForm();
+  editingId = id;
+  setEditMode(true);
+  try {
+    const r = await api(`/api/recipes/${id}`);
+    if (editingId !== id) return;
+    const form = $("#addForm");
+    for (const field of ["title", "description", "servings", "prep_time_min", "meal_type", "image_url", "instructions"]) {
+      form.elements[field].value = r[field] ?? "";
+    }
+    for (const ing of r.ingredients) {
+      addSelected($("#ingredientRows"), ing.name, true, $("#addIngredient"));
+      $("#ingredientRows").lastChild.querySelector("input").value = ing.amount || "";
+    }
+  } catch (e) { showAddError(e.message); }
+}
 
 
 $("#previewBtn").onclick = async () => {
@@ -388,15 +482,21 @@ $("#addForm").addEventListener("submit", async (e) => {
   if (!data.ingredients.length) return showAddError("Add at least one ingredient.");
   if (data.instructions.length < 5) return showAddError("Write the instructions.");
   showAddError("");
-  const btn = e.submitter; btn.disabled = true; btn.textContent = "Saving...";
+  const btn = $("#saveBtn");
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "Saving...";
   try {
-    const res = await api("/api/recipes", { method: "POST", body: JSON.stringify(data) });
-    $("#addForm").reset(); $("#ingredientRows").innerHTML = ""; 
-    $("#previewBox").classList.add("hidden");
+    const res = editingId !== null
+      ? await api(`/api/recipes/${editingId}`, { method: "PUT", body: JSON.stringify(data) })
+      : await api("/api/recipes", { method: "POST", body: JSON.stringify(data) });
+    resetAddForm();
     loadRecipes(); loadCategories(); loadIngredients();
     location.hash = `recipe-${res.id}`;
-  } catch (err) { showAddError(err.message); }
-  btn.disabled = false; btn.textContent = "Save recipe";
+  } catch (err) {
+    showAddError(err.message);
+    btn.textContent = label;
+  }
+  btn.disabled = false;
 });
 
 // ---------- AI suggestion ----------
@@ -443,7 +543,7 @@ $("#aiForm").addEventListener("submit", async (e) => {
       : '<p class="muted">No stored recipe uses these ingredients.</p>';
   }).catch((err) => { $("#matchBox").innerHTML = `<p class="error">${esc(err.message)}</p>`; });
 
-  // 2) Gemini: can be slow, show a running timer and give up after 2 minutes
+  // 2) Gemini: can be slow, show a running timer and give up after 3 minutes
   const started = Date.now();
   const tick = () => { $("#aiStatus").textContent = `Asking Gemini... ${Math.round((Date.now() - started) / 1000)} s`; };
   tick();
@@ -481,6 +581,98 @@ $("#aiForm").addEventListener("submit", async (e) => {
   btn.disabled = false;
 });
 
+
+function totalsHtml(t) {
+  return `<span>${round(t.calories)} kcal</span><span>${round(t.protein_g)} g protein</span>
+    <span>${round(t.carbs_g)} g carbs</span><span>${round(t.fat_g)} g fat</span>`;
+}
+
+function planEntryHtml(e) {
+  const kcal = e.nutrition.calories === null ? "no nutrition data" : `${round(e.nutrition.calories)} kcal`;
+  return `<li>
+      <span class="slot">${esc(e.meal_slot)}</span>
+      <a href="#recipe-${e.recipe_id}">${esc(e.recipe_title)}</a>
+      <span class="meta">${e.servings} serving${e.servings === 1 ? "" : "s"}, ${kcal}</span>
+      <button type="button" class="btn btn-x" data-entry="${e.id}" aria-label="Remove ${esc(e.recipe_title)} from ${esc(e.day)}">×</button>
+    </li>`;
+}
+
+async function loadPlan() {
+  const box = $("#planWeek");
+  box.innerHTML = '<p class="muted">Loading...</p>';
+  try {
+    const plan = await api("/api/meal-plan");
+    $("#clearPlanBtn").classList.toggle("hidden", plan.total_meals === 0);
+    const week = plan.total_meals
+      ? `<div class="week-totals"><strong>This week:</strong> ${plan.total_meals} meal${plan.total_meals === 1 ? "" : "s"} ${totalsHtml(plan.weekly_totals)}</div>`
+      : '<p class="muted">The plan is empty. Open a recipe and use "Add to meal plan".</p>';
+    const days = DAYS.map((day) => {
+      const section = plan.days[day];
+      const body = section
+        ? `<ul class="plan-list">${section.entries.map(planEntryHtml).join("")}</ul>
+           <p class="day-totals">${totalsHtml(section.daily_totals)}</p>`
+        : '<p class="muted">Nothing planned</p>';
+      return `<div class="day"><h3>${day}</h3>${body}</div>`;
+    }).join("");
+    box.innerHTML = `${week}<div class="week">${days}</div>`;
+  } catch (e) {
+    box.innerHTML = `<p class="error">${esc(e.message)}</p>`;
+  }
+}
+
+$("#planWeek").addEventListener("click", async (e) => {
+  const button = e.target.closest("[data-entry]");
+  if (!button) return;
+  button.disabled = true;
+  try {
+    await api(`/api/meal-plan/${button.dataset.entry}`, { method: "DELETE" });
+    loadPlan();
+  } catch (err) { button.disabled = false; alert(err.message); }
+});
+
+$("#clearPlanBtn").addEventListener("click", async () => {
+  if (!confirm("Remove every meal from the plan?")) return;
+  try {
+    await api("/api/meal-plan", { method: "DELETE" });
+    $("#shoppingResult").innerHTML = "";
+    loadPlan();
+  } catch (err) { alert(err.message); }
+});
+
+function haveQuery() {
+  const have = selectedNames($("#haveSelected"));
+  return have.length ? `&have=${encodeURIComponent(have.join(","))}` : "";
+}
+
+$("#shoppingTxt").addEventListener("click", (e) => {
+  e.currentTarget.href = `/api/meal-plan/shopping-list?format=txt${haveQuery()}`;
+});
+
+$("#shoppingBtn").addEventListener("click", async () => {
+  const box = $("#shoppingResult");
+  box.innerHTML = '<p class="muted">Collecting ingredients...</p>';
+  try {
+    const list = await api(`/api/meal-plan/shopping-list?format=json${haveQuery()}`);
+    if (!list.total_planned_meals) {
+      box.innerHTML = '<p class="muted">Add some meals to the plan first.</p>';
+      return;
+    }
+    const rows = list.items.map((i) => `<tr>
+        <td>${esc(i.display_name)}</td>
+        <td>${i.total_grams !== null ? `${round(i.total_grams)} g` : esc(i.amounts.join("; "))}</td>
+        <td class="src">${esc(i.recipes.join(", "))}</td>
+      </tr>`).join("");
+    const table = list.items.length
+      ? `<div class="table-wrap"><table>
+          <thead><tr><th>Ingredient</th><th>Amount</th><th>For</th></tr></thead>
+          <tbody>${rows}</tbody></table></div>`
+      : '<p class="muted">You already have everything.</p>';
+    const have = list.excluded_have.length
+      ? `<p class="muted">Already at home: ${list.excluded_have.map((i) => esc(i.display_name)).join(", ")}</p>` : "";
+    box.innerHTML = `<p>${list.total_items} item${list.total_items === 1 ? "" : "s"} to buy for ${list.total_planned_meals} planned meal${list.total_planned_meals === 1 ? "" : "s"}.</p>${table}${have}`;
+  } catch (err) { box.innerHTML = `<p class="error">${esc(err.message)}</p>`; }
+});
+
 // ---------- start ----------
 
 async function loadStatus() {
@@ -494,9 +686,11 @@ async function loadStatus() {
 for (const [field, choices, selected, amounts] of [
   ["#aiIngredients", "#aiChoices", "#aiSelected", false],
   ["#addIngredient", "#addChoices", "#ingredientRows", true],
+  ["#haveIngredients", "#haveChoices", "#haveSelected", false],
 ]) {
   const container = $(selected);
-  setupPicker($(field), $(choices), () => selectedNames(container), name => addSelected(container, name, amounts));
+  const input = $(field);
+  setupPicker(input, $(choices), () => selectedNames(container), name => addSelected(container, name, amounts, input));
 }
 loadIngredients();
 loadRecipes(); loadCategories(); loadStatus();

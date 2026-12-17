@@ -191,3 +191,28 @@ ol.steps { background: var(--surface); border: 1px solid var(--line); border-rad
 .missing-ingredients { display: inline-block; background: var(--saffron); color: var(--ink); font-size: .85rem; padding: .22rem .6rem; border-radius: .4rem; }
 .card .missing-ingredients { margin: .4rem .8rem; }
 .panel > .recipe-photo { width: 100%; max-height: 310px; aspect-ratio: 2 / 1; object-fit: cover; border-radius: .5rem; margin-bottom: .8rem; }
+
+.filters { display: flex; gap: .4rem 1rem; flex-wrap: wrap; align-items: end; margin-bottom: .5rem; }
+.filters label { margin: 0; font-size: .82rem; color: var(--muted); }
+.filters input { width: 9rem; }
+.filters select { width: auto; }
+.btn.btn-quiet[href] { text-decoration: none; display: inline-block; }
+
+.plan-form { margin-top: 1.2rem; padding-top: .8rem; border-top: 1px solid var(--line); }
+.plan-form h3 { margin: 0; font-size: 1rem; }
+
+.week-totals { display: flex; flex-wrap: wrap; gap: .3rem 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1.2rem; margin-top: 1rem; }
+.week { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); margin-top: 1rem; }
+.day { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: .8rem 1rem; }
+.day h3 { margin: 0 0 .4rem; font-size: 1rem; color: var(--tomato); }
+.day > .muted { margin: 0; font-size: .9rem; }
+.plan-list { list-style: none; margin: 0; padding: 0; }
+.plan-list li { display: grid; grid-template-columns: 1fr auto; gap: 0 .5rem; padding: .45rem 0; border-bottom: 1px solid var(--line); }
+.plan-list .slot { grid-column: 1 / -1; font-size: .75rem; font-weight: 600; text-transform: uppercase; color: var(--basil); }
+.plan-list a { font-weight: 600; }
+.plan-list .meta { grid-column: 1; font-size: .82rem; color: var(--muted); }
+.plan-list .btn-x { grid-column: 2; grid-row: 2 / span 2; align-self: center; }
+.day-totals { display: flex; flex-wrap: wrap; gap: .1rem .8rem; font-size: .82rem; color: var(--muted); margin: .5rem 0 0; }
+#shoppingResult .table-wrap { margin-top: 1rem; }
+.nav a { white-space: nowrap; }
+@media (max-width: 520px) { .nav { flex-wrap: wrap; } .nav a { padding: .35rem .55rem; } }
