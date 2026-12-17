@@ -129,3 +129,51 @@ class RecipeFlowTests(unittest.TestCase):
             self.assertIsNone(recipes.get_recipe(1)["nutrition"]["calories"])
             self.assertEqual(recipes.get_recipe(2)["nutrition"]["status"], "partial")
             self.assertEqual(recipes.get_recipe(2)["category"], "Uncategorized")
+
+    def test_reject_blank_fields(self):
+        self.request("POST", "/api/ai/matches", {"ingredients": ["   "]}, status=422)
+        self.request("POST", "/api/recipes", {"title": "   ", "instructions": "Bake it",
+                     "ingredients": [{"name": "egg"}]}, status=422)
+
+    def test_unreadable_response_keeps_matches(self):
+        bad = Mock(status_code=200)
+        with patch.object(config, "GEMINI_API_KEY", "local-test-only"), patch.object(
+                ai_service.requests, "post", return_value=bad):
+            for payload in [None, {"candidates": [None]}, {"promptFeedback": {"blockReason": "SAFETY"}}]:
+                bad.json.return_value = payload
+                result = self.request("POST", "/api/ai/suggest", {"ingredients": ["egg"]})
+                self.assertTrue(result["matches"])
+                self.assertTrue(result["ai_error"])
+                self.assertIsNone(result["ai_recipe"])
+
+    def test_timeout_fallback(self):
+        valid = {"title": "Eggs", "instructions": ["Cook eggs"], "ingredients": [{"name": "egg"}]}
+        response = Mock(status_code=200)
+        response.json.return_value = {"candidates": [{"content": {"parts": [{"text": json.dumps(valid)}]}}]}
+        with patch.multiple(config, GEMINI_API_KEY="local-test-only", GEMINI_MODEL="first",
+                            GEMINI_FALLBACK_MODEL="second"), patch.object(
+                ai_service.requests, "post", side_effect=[ai_service.requests.Timeout(), response]) as send:
+            self.assertEqual(ai_service.suggest_recipe(["egg"])["instructions"], "1. Cook eggs")
+            self.assertIn("/second:", send.call_args.args[0])
+
+    def test_invalid_generated_fields(self):
+        recipe = {"title": "Eggs", "instructions": "Cook eggs", "ingredients": [{"name": "egg"}]}
+        for fields in [{"servings": True}, {"servings": 51}, {"prep_time_min": -1},
+                       {"ingredients": [{"name": " "}]}, {"instructions": [""]}]:
+            with self.assertRaises(ai_service.AIError):
+                ai_service._validate({**recipe, **fields})
+
+    def test_failed_save_rolls_back(self):
+        before = recipes.list_recipes()["total"]
+        with patch.object(recipes, "_write_nutrition", side_effect=sqlite3.IntegrityError):
+            with self.assertRaises(sqlite3.IntegrityError):
+                recipes.create_recipe({"title": "Eggs", "instructions": "Bake eggs",
+                                       "ingredients": [{"name": "egg", "amount": "100 g"}]})
+        self.assertEqual(recipes.list_recipes()["total"], before)
+
+    def test_failed_usda_response_not_cached(self):
+        bad = Mock(status_code=200)
+        bad.json.return_value = {}
+        with patch.object(usda.requests, "post", return_value=bad):
+            with self.assertRaises(usda.UsdaError):
+                usda.search_fdc("egg")

@@ -1,12 +1,12 @@
 """Recipe Management System - FastAPI server (REST API + static web page)."""
 import os
 import time
-from typing import List, Optional
+from typing import Optional
 
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from app.schemas import RecipeIn, NutritionPreviewIn, SuggestIn
 
 from app import ai_service, config, pantry, recipes, usda
 from contextlib import closing
@@ -23,33 +23,6 @@ STATIC_DIR = os.path.join(config.BASE_DIR, "static")
 def startup() -> None:
     init_db()
     seed_demo_if_empty()
-
-
-class Ingredient(BaseModel):
-    name: str = Field(min_length=1, max_length=120)
-    amount: Optional[str] = ""
-
-
-class RecipeIn(BaseModel):
-    title: str = Field(min_length=2, max_length=150)
-    description: Optional[str] = ""
-    instructions: str = Field(min_length=5)
-    servings: int = Field(default=2, ge=1, le=50)
-    prep_time_min: Optional[int] = Field(default=None, ge=0, le=1440)
-    meal_type: Optional[str] = ""
-    cuisine: Optional[str] = ""
-    image_url: Optional[str] = None
-    ingredients: List[Ingredient] = Field(min_length=1)
-
-
-class NutritionPreviewIn(BaseModel):
-    servings: int = Field(default=2, ge=1, le=50)
-    ingredients: List[Ingredient]
-
-
-class SuggestIn(BaseModel):
-    ingredients: List[str] = Field(min_length=1)
-    notes: Optional[str] = ""
 
 
 # ---------- recipes ----------
@@ -154,9 +127,8 @@ def ai_save(data: RecipeIn):
 
 @app.get("/api/status")
 def status():
-    conn = get_db()
-    count = conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
-    conn.close()
+    with closing(get_db()) as conn:
+        count = conn.execute("SELECT COUNT(*) FROM recipes").fetchone()[0]
     return {
         "recipes": count,
         "ai_configured": ai_service.is_configured(),

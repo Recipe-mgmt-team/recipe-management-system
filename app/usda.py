@@ -5,6 +5,7 @@ generic foods (e.g. "Onions, raw") with nutrient values per 100 g, which is
 what a recipe calculator needs. Branded products are skipped on purpose.
 """
 import json
+from contextlib import closing
 import re
 
 import requests
@@ -235,14 +236,20 @@ def search_fdc(query: str) -> list:
             timeout=12,
         )
     except requests.RequestException as e:
-        raise UsdaError(f"Could not reach USDA FoodData Central: {e}") from e
+        raise UsdaError("Could not reach USDA FoodData Central.") from e
     if resp.status_code == 429:
         raise UsdaError("USDA rate limit reached. Get a free personal key and put it in .env as USDA_API_KEY.")
     if resp.status_code == 403:
         raise UsdaError("USDA rejected the API key. Check USDA_API_KEY in .env.")
     if resp.status_code != 200:
         raise UsdaError(f"USDA returned HTTP {resp.status_code}")
-    return resp.json().get("foods", [])
+    try:
+        foods = resp.json()["foods"]
+        if not isinstance(foods, list) or not all(isinstance(f, dict) for f in foods):
+            raise TypeError
+        return foods
+    except (ValueError, TypeError, KeyError) as exc:
+        raise UsdaError("Invalid USDA response.") from exc
 
 
 def lookup(name: str):
@@ -254,10 +261,12 @@ def lookup(name: str):
     key = normalize(name)
     if not key:
         return None
-    conn = get_db()
-    row = conn.execute("SELECT * FROM usda_cache WHERE query = ?", (key,)).fetchone()
+    with closing(get_db()) as conn:
+        row = conn.execute(
+            "SELECT * FROM usda_cache WHERE query = ? AND "
+            "(fdc_id IS NOT NULL OR fetched_at > datetime('now', '-1 day'))", (key,)
+        ).fetchone()
     if row:
-        conn.close()
         if row["fdc_id"] is None:
             return None
         return {
@@ -265,24 +274,21 @@ def lookup(name: str):
             "per_100g": {k: row[k] for k in ("calories", "protein_g", "carbs_g", "fat_g", "fiber_g")},
             "measures": json.loads(row["measures_json"] or "[]"),
         }
-    conn.close()
 
     query = QUERY_ALIASES.get(key, key)
     match = pick_best(query, search_fdc(query))
     if match is None and query != key:
         match = pick_best(key, search_fdc(key))
 
-    conn = get_db()
-    if match:
-        p = match["per_100g"]
-        conn.execute(
-            "INSERT OR REPLACE INTO usda_cache (query, fdc_id, description, data_type, calories, protein_g,"
-            " carbs_g, fat_g, fiber_g, measures_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (key, match["fdc_id"], match["description"], match["data_type"], p["calories"],
-             p["protein_g"], p["carbs_g"], p["fat_g"], p["fiber_g"], json.dumps(match["measures"])),
-        )
-    else:
-        conn.execute("INSERT OR REPLACE INTO usda_cache (query) VALUES (?)", (key,))
-    conn.commit()
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        if match:
+            p = match["per_100g"]
+            conn.execute(
+                "INSERT OR REPLACE INTO usda_cache (query, fdc_id, description, data_type, calories, protein_g,"
+                " carbs_g, fat_g, fiber_g, measures_json) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (key, match["fdc_id"], match["description"], match["data_type"], p["calories"],
+                 p["protein_g"], p["carbs_g"], p["fat_g"], p["fiber_g"], json.dumps(match["measures"])),
+            )
+        else:
+            conn.execute("INSERT OR REPLACE INTO usda_cache (query) VALUES (?)", (key,))
     return match

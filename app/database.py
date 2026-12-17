@@ -78,9 +78,8 @@ def get_db() -> sqlite3.Connection:
 
 def init_db() -> None:
     conn = get_db()
-    conn.executescript(SCHEMA)
     try:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.executescript("BEGIN IMMEDIATE;\n" + SCHEMA)
         cols = [r["name"] for r in conn.execute("PRAGMA table_info(recipes)")]
         if "servings_estimated" not in cols:
             conn.execute("ALTER TABLE recipes ADD COLUMN servings_estimated INTEGER NOT NULL DEFAULT 0")

@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+
 
 from app import usda                          # noqa: E402
 from app.database import init_db              # noqa: E402
@@ -45,8 +45,16 @@ def fake_search(query):
     return FAKE_DB.get(query, [])
 
 
-usda.search_fdc = fake_search
-init_db()
+def setUpModule():
+    from unittest.mock import patch
+    import app.database as database
+    tmp = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    for stub in (patch.object(database, "DB_PATH", os.path.join(tmp.name, "test.db")),
+                 patch.object(usda, "search_fdc", fake_search)):
+        stub.start()
+        unittest.addModuleCleanup(stub.stop)
+    init_db()
 
 
 class UnitTests(unittest.TestCase):

@@ -72,14 +72,13 @@ def insert_recipe(conn, data, result, source, source_ref):
 
 
 def recalculate(recipe_id: int):
-    conn = get_db()
-    recipe = conn.execute("SELECT servings, servings_estimated FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
-    if not recipe:
-        conn.close()
-        return None
-    ings = [dict(r) for r in conn.execute(
-        "SELECT name, amount FROM ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,))]
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN")
+        recipe = conn.execute("SELECT servings, servings_estimated FROM recipes WHERE id = ?", (recipe_id,)).fetchone()
+        if not recipe:
+            return None
+        ings = [dict(r) for r in conn.execute(
+            "SELECT name, amount FROM ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,))]
     result = calculate(ings, None if recipe["servings_estimated"] else recipe["servings"])
     with closing(get_db()) as conn, conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -91,18 +90,17 @@ def recalculate(recipe_id: int):
 
 
 def get_recipe(recipe_id: int):
-    conn = get_db()
-    row = conn.execute(SUMMARY_SQL + " WHERE r.id = ?", (recipe_id,)).fetchone()
-    if not row:
-        conn.close()
-        return None
-    recipe = _summary(row)
-    recipe["instructions"] = conn.execute(
-        "SELECT instructions FROM recipes WHERE id = ?", (recipe_id,)).fetchone()[0]
-    recipe["ingredients"] = [dict(r) for r in conn.execute(
-        "SELECT name, amount, grams, gram_method, fdc_id, usda_description, calories, protein_g,"
-        " carbs_g, fat_g, fiber_g FROM ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,))]
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN")
+        row = conn.execute(SUMMARY_SQL + " WHERE r.id = ?", (recipe_id,)).fetchone()
+        if not row:
+            return None
+        recipe = _summary(row)
+        recipe["instructions"] = conn.execute(
+            "SELECT instructions FROM recipes WHERE id = ?", (recipe_id,)).fetchone()[0]
+        recipe["ingredients"] = [dict(r) for r in conn.execute(
+            "SELECT name, amount, grams, gram_method, fdc_id, usda_description, calories, protein_g,"
+            " carbs_g, fat_g, fiber_g FROM ingredients WHERE recipe_id = ? ORDER BY position", (recipe_id,))]
     return recipe
 
 
@@ -117,28 +115,25 @@ def list_recipes(search: str = None, category: str = None, limit: int = 60, offs
         where.append("r.category = ?")
         params.append(category)
     clause = (" WHERE " + " AND ".join(where)) if where else ""
-    conn = get_db()
-    conn.create_function("word_match", 2, pantry.text_contains)
-    total = conn.execute("SELECT COUNT(*) FROM recipes r" + clause, params).fetchone()[0]
-    rows = conn.execute(SUMMARY_SQL + clause + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
-                        params + [limit, offset]).fetchall()
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        conn.execute("BEGIN")
+        conn.create_function("word_match", 2, pantry.text_contains)
+        total = conn.execute("SELECT COUNT(*) FROM recipes r" + clause, params).fetchone()[0]
+        rows = conn.execute(SUMMARY_SQL + clause + " ORDER BY r.id DESC LIMIT ? OFFSET ?",
+                            params + [limit, offset]).fetchall()
     return {"total": total, "items": [_summary(r) for r in rows]}
 
 
 def delete_recipe(recipe_id: int) -> bool:
-    conn = get_db()
-    cur = conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
-    conn.commit()
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        cur = conn.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     return cur.rowcount > 0
 
 
 def categories() -> list:
-    conn = get_db()
-    rows = conn.execute("SELECT category, COUNT(*) AS count FROM recipes GROUP BY category"
-                        " ORDER BY count DESC").fetchall()
-    conn.close()
+    with closing(get_db()) as conn, conn:
+        rows = conn.execute("SELECT category, COUNT(*) AS count FROM recipes GROUP BY category"
+                            " ORDER BY count DESC").fetchall()
     return [dict(r) for r in rows]
 
 
@@ -148,6 +143,7 @@ def find_by_ingredients(names: list, limit: int = 6) -> list:
     if not available:
         return []
     with closing(get_db()) as conn:
+        conn.execute("BEGIN")
         required = defaultdict(list)
         for row in conn.execute("SELECT recipe_id, name FROM ingredients ORDER BY recipe_id, position"):
             required[row["recipe_id"]].append(row["name"])
