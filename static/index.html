@@ -15,6 +15,7 @@
       <a href="#recipes" data-nav="recipes">Recipes</a>
       <a href="#add" data-nav="add">Add recipe</a>
       <a href="#ai" data-nav="ai">Ask AI</a>
+      <a href="#favorites" data-nav="favorites">Favorites</a>
       <a href="#plan" data-nav="plan">Meal plan</a>
     </nav>
   </header>
@@ -98,6 +99,13 @@
       </form>
       <p id="aiStatus" class="muted" role="status"></p>
       <div id="aiResult"></div>
+    </section>
+
+    <section id="view-favorites" class="view hidden">
+      <h1>Favorites</h1>
+      <p class="muted">Favorites are saved in this browser.</p>
+      <p id="favInfo" class="muted" role="status"></p>
+      <div id="favoriteGrid" class="grid"></div>
     </section>
 
     <section id="view-plan" class="view hidden">

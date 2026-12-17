@@ -47,6 +47,9 @@ function route() {
   } else if (editMatch) {
     $("#view-add").classList.remove("hidden");
     startEdit(Number(editMatch[1]));
+  } else if (hash === "favorites") {
+    $("#view-favorites").classList.remove("hidden");
+    loadFavorites();
   } else if (hash === "plan") {
     $("#view-plan").classList.remove("hidden");
     loadPlan();
@@ -87,7 +90,7 @@ function cardHtml(r) {
     ? `${n.status === "partial" ? "Partial estimate: " : ""}${round(n.calories)} kcal per serving`
     : "Nutrition unavailable";
   const origin = [r.cuisine, r.meal_type].filter(Boolean).join(" ");
-  return `<a class="card" href="#recipe-${r.id}">
+  return `<div class="card-wrap"><a class="card" href="#recipe-${r.id}">
       ${img}
       <h3>${esc(r.title)}</h3>
       <p class="meta">${esc(origin || (r.source === "demo" ? "Demo recipe" : "Own recipe"))}</p>
@@ -95,7 +98,78 @@ function cardHtml(r) {
       ${pantryHtml(r)}
       <span class="tag" data-cat="${esc(r.category)}">${esc(r.category)}</span>
       ${r.source === "ai" ? '<span class="tag ai">AI suggestion</span>' : ""}
-    </a>`;
+    </a>${favButtonHtml(r)}</div>`;
+}
+
+const FAV_KEY = "favoriteRecipes";
+
+function getFavorites() {
+  try {
+    const ids = JSON.parse(localStorage.getItem(FAV_KEY) || "[]");
+    return Array.isArray(ids) ? ids.filter(Number.isInteger) : [];
+  } catch { return []; }
+}
+
+function saveFavorites(ids) {
+  try { localStorage.setItem(FAV_KEY, JSON.stringify(ids)); } catch {}
+}
+
+const isFavorite = (id) => getFavorites().includes(id);
+
+function setFavorite(id, on) {
+  const ids = getFavorites().filter((x) => x !== id);
+  saveFavorites(on ? [id, ...ids] : ids);
+}
+
+function favButtonHtml(r) {
+  const on = isFavorite(r.id);
+  return `<button type="button" class="fav-btn${on ? " on" : ""}" data-fav="${r.id}" aria-pressed="${on}"
+    aria-label="${on ? "Remove from" : "Add to"} favorites: ${esc(r.title)}" title="${on ? "Remove from favorites" : "Add to favorites"}">${on ? "♥" : "♡"}</button>`;
+}
+
+function refreshFavButtons(id) {
+  const on = isFavorite(id);
+  document.querySelectorAll(`[data-fav="${id}"]`).forEach((btn) => {
+    btn.classList.toggle("on", on);
+    btn.setAttribute("aria-pressed", on);
+    btn.title = on ? "Remove from favorites" : "Add to favorites";
+    if (btn.classList.contains("fav-btn")) {
+      btn.textContent = on ? "♥" : "♡";
+      btn.setAttribute("aria-label", btn.getAttribute("aria-label").replace(/^(Add to|Remove from)/, on ? "Remove from" : "Add to"));
+    } else {
+      btn.textContent = on ? "♥ In favorites" : "♡ Add to favorites";
+    }
+  });
+}
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-fav]");
+  if (!btn) return;
+  e.preventDefault();
+  const id = Number(btn.dataset.fav);
+  setFavorite(id, !isFavorite(id));
+  refreshFavButtons(id);
+  if (!$("#view-favorites").classList.contains("hidden")) loadFavorites();
+});
+
+async function loadFavorites() {
+  const ids = getFavorites();
+  const grid = $("#favoriteGrid");
+  if (!ids.length) {
+    grid.innerHTML = "";
+    $("#favInfo").innerHTML = 'No favorites yet. Use the ♡ on a recipe to save it here. <a href="#recipes">Browse recipes</a>';
+    return;
+  }
+  $("#favInfo").textContent = "Loading...";
+  const results = await Promise.all(ids.map((id) =>
+    api(`/api/recipes/${id}`).catch((err) => (err.message === "Recipe not found." ? null : undefined))));
+  const missing = ids.filter((id, i) => results[i] === null);
+  if (missing.length) saveFavorites(ids.filter((id) => !missing.includes(id)));
+  const found = results.filter(Boolean);
+  grid.innerHTML = found.map(cardHtml).join("");
+  const failed = results.filter((r) => r === undefined).length;
+  $("#favInfo").textContent = `${found.length} favorite recipe${found.length === 1 ? "" : "s"}`
+    + (failed ? `. ${failed} could not be loaded, try again later.` : "");
 }
 
 async function loadRecipes(append = false) {
@@ -223,6 +297,7 @@ async function showDetail(id) {
           <span class="tag" data-cat="${esc(r.category)}">${esc(r.category)}</span>
           ${nutritionHtml(r.nutrition, r.servings, r.servings_estimated)}
           <div class="actions">
+            <button class="btn btn-quiet fav-detail${isFavorite(r.id) ? " on" : ""}" data-fav="${r.id}" aria-pressed="${isFavorite(r.id)}">${isFavorite(r.id) ? "♥ In favorites" : "♡ Add to favorites"}</button>
             <a class="btn btn-quiet" href="#edit-${r.id}">Edit recipe</a>
             <button class="btn btn-quiet" id="recalcBtn">Recalculate nutrition</button>
             <button class="btn btn-danger" id="deleteBtn">Delete recipe</button>
@@ -266,6 +341,7 @@ async function showDetail(id) {
     $("#deleteBtn").onclick = async () => {
       if (!confirm(`Delete "${r.title}"? This cannot be undone.`)) return;
       await api(`/api/recipes/${id}`, { method: "DELETE" });
+      setFavorite(id, false);
       location.hash = "recipes";
       loadRecipes(); loadCategories(); loadIngredients();
     };

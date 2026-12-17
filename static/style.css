@@ -216,3 +216,13 @@ ol.steps { background: var(--surface); border: 1px solid var(--line); border-rad
 #shoppingResult .table-wrap { margin-top: 1rem; }
 .nav a { white-space: nowrap; }
 @media (max-width: 520px) { .nav { flex-wrap: wrap; } .nav a { padding: .35rem .55rem; } }
+
+.card-wrap { position: relative; }
+.card-wrap > .card { height: 100%; }
+.fav-btn {
+  position: absolute; top: .5rem; right: .5rem; width: 2.2rem; height: 2.2rem; border-radius: 50%;
+  border: 0; background: rgba(255, 255, 255, .92); color: var(--tomato); font-size: 1.2rem; line-height: 1;
+  cursor: pointer; box-shadow: 0 1px 4px rgba(60, 50, 30, .2);
+}
+.fav-btn:hover { background: #fff; transform: scale(1.08); }
+.fav-detail.on { background: var(--tomato-soft); border-color: #e6b8b3; color: var(--tomato); }
